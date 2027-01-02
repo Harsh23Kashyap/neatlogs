@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    # The PyPI package and release credentials belong to the canonical repository.
+    if: github.repository == 'neatlogs/neatlogs' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:

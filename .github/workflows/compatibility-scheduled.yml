@@ -175,6 +175,7 @@ jobs:
       issues: write
     outputs:
       issue_url: ${{ steps.review_issue.outputs.url }}
+      issues_disabled: ${{ steps.review_issue.outputs.issues_disabled }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -269,6 +270,7 @@ jobs:
               'Workflow run: ' + context.serverUrl + '/' + context.repo.owner + '/' +
                 context.repo.repo + '/actions/runs/' + context.runId,
             ].join('\n');
+            try {
             const issues = await github.rest.issues.listForRepo({ owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100 });
             const existing = issues.data.find((issue) => issue.title === title && !issue.pull_request);
             if (existing) {
@@ -278,6 +280,13 @@ jobs:
             } else {
               const created = await github.rest.issues.create({ owner: context.repo.owner, repo: context.repo.repo, title, body });
               core.setOutput('url', created.data.html_url);
+            }
+            } catch (error) {
+              const disabled = error.status === 410
+                || (error.status === 403 && /issues? (?:are|has been) disabled/i.test(String(error.message || '')));
+              if (!disabled) throw error;
+              core.warning('Issues are disabled; release review artifacts remain available.');
+              core.setOutput('issues_disabled', 'true');
             }
 
   propose:
@@ -479,8 +488,8 @@ jobs:
         if: always()
         env:
           COMPAT_SLACK_WEBHOOK_URL: ${{ secrets.COMPAT_SLACK_WEBHOOK_URL }}
-          COMPAT_JOB_STATUS: ${{ (needs.report.result == 'success' && needs.analyze.result == 'success' && needs.smoke.result == 'success' && needs.propose.result == 'success' && needs.validate_fix.result != 'failure' && needs.publish_fix.result != 'failure' && steps.attach_issue.outcome == 'success') && 'success' || 'failure' }}
-          COMPAT_ISSUE_UPDATE_STATUS: ${{ steps.attach_issue.outcome }}
+          COMPAT_JOB_STATUS: ${{ (needs.report.result == 'success' && needs.analyze.result == 'success' && needs.smoke.result == 'success' && needs.propose.result == 'success' && needs.validate_fix.result != 'failure' && needs.publish_fix.result != 'failure' && (needs.report.outputs.issues_disabled == 'true' || steps.attach_issue.outcome == 'success')) && 'success' || 'failure' }}
+          COMPAT_ISSUE_UPDATE_STATUS: ${{ needs.report.outputs.issues_disabled == 'true' && 'disabled' || steps.attach_issue.outcome }}
           COMPAT_CHANGES_FOUND: ${{ needs.discover.outputs.changes_found }}
           COMPAT_GEMINI_STEP_STATUS: ${{ needs.analyze.outputs.gemini_outcome }}
           COMPAT_REVIEW_ISSUE_URL: ${{ needs.report.outputs.issue_url }}
@@ -496,5 +505,5 @@ jobs:
           COMPAT_PROPOSE_RESULT: ${{ needs.propose.result }}
           COMPAT_VALIDATE_RESULT: ${{ needs.validate_fix.result }}
           COMPAT_PUBLISH_RESULT: ${{ needs.publish_fix.result }}
-          COMPAT_ISSUE_UPDATE_RESULT: ${{ steps.attach_issue.outcome }}
+          COMPAT_ISSUE_UPDATE_RESULT: ${{ needs.report.outputs.issues_disabled == 'true' && 'success' || steps.attach_issue.outcome }}
         run: python scripts/compatibility/finalize_run.py
